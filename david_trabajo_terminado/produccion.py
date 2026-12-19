@@ -1,5 +1,4 @@
 import json
-import os
 import threading
 import time
 from collections import Counter, deque
@@ -325,9 +324,6 @@ class Api:
     # ---- frases ya dichas ----
     def registrar_frase(self, frase):
         return frases.registrar(frase)
-
-    def frases_frecuentes(self):
-        return frases.frecuentes()
 
     def frases_recientes(self):
         return frases.recientes()
