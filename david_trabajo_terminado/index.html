@@ -1,0 +1,347 @@
+
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  :root {
+    --fondo: #14161c;
+    --tecla: #2b303b;
+    --tecla-alta: #363d4b;
+    --texto: #f2f4f8;
+    --texto-suave: #9aa3b2;
+    --azul: #2f81f7;
+    --azul-claro: #79b8ff;
+    --verde: #2ecc71;
+    --amarillo: #f5c542;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: radial-gradient(900px 500px at 50% -10%, #232838 0%, var(--fondo) 60%);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+    color: var(--texto);
+    user-select: none;
+    overflow: hidden;
+  }
+  #estado {
+    display: flex; align-items: center;
+    height: 36px; padding: 8px 16px;
+    font-size: 16px; font-weight: 500; letter-spacing: .3px; color: var(--texto);
+  }
+  #salida {
+    margin: 0 14px 12px 14px; padding: 12px 16px; height: 92px;
+    background: linear-gradient(180deg, #0c0e13, #11141b);
+    border: 1px solid #333a48; border-radius: 12px;
+    box-shadow: inset 0 2px 8px rgba(0, 0, 0, .5), 0 1px 0 rgba(255, 255, 255, .04);
+    font-size: 28px; line-height: 1.25;
+    white-space: pre-wrap; word-break: break-word;
+    overflow-y: auto; box-sizing: border-box;
+  }
+  #salida::-webkit-scrollbar { width: 8px; }
+  #salida::-webkit-scrollbar-thumb { background: #3a4252; border-radius: 4px; }
+  #contenedor { position: relative; }
+  #teclado { padding: 0 14px; }
+  .fila { display: flex; gap: 10px; margin-bottom: 6px; padding-right: 194px; position: relative; }
+  .tecla {
+    flex: 1; min-width: 0; height: 50px;
+    display: flex; align-items: center; justify-content: center;
+    padding: 0 4px; font-size: 21px; font-weight: 500;
+    background: linear-gradient(180deg, var(--tecla-alta), var(--tecla));
+    border: 1px solid rgba(255, 255, 255, .07);
+    border-radius: 11px;
+    box-shadow: 0 2px 0 rgba(0, 0, 0, .35), inset 0 1px 0 rgba(255, 255, 255, .07);
+    cursor: pointer;
+    transition: background .12s ease, box-shadow .12s ease, transform .06s ease;
+  }
+  .tecla.ancha { flex: 2; font-size: 15px; }
+  .tecla.espacio { flex: 6; }
+  .fila:last-child .tecla:nth-child(1) { flex: 3; }  /* "Borrar todo" necesita más ancho */
+  .tecla.foco {
+    background: linear-gradient(180deg, #4c9aff, var(--azul));
+    box-shadow: 0 0 0 3px rgba(121, 184, 255, .55), 0 0 18px rgba(47, 129, 247, .45),
+                inset 0 1px 0 rgba(255, 255, 255, .25);
+    transform: translateY(-1px);
+  }
+  .tecla.pulsada {
+    background: linear-gradient(180deg, #57d98b, var(--verde));
+    box-shadow: 0 0 14px rgba(46, 204, 113, .5);
+  }
+  .tecla.sugerencia {
+    background: linear-gradient(180deg, #275167, #1e3a4a);
+    font-size: 17px;
+  }
+  .tecla.lateral {
+    position: absolute; right: 0; top: 0; width: 180px;
+    background: linear-gradient(180deg, #2f5a43, #21402f);
+    font-size: 14px; padding: 0 6px; text-align: center;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .tecla.vacia:not(.foco) { background: #1a1d24; color: #4c5361; box-shadow: none; }
+  #objetivo {
+    position: absolute; left: 50%; top: 50%;
+    width: 30px; height: 30px; margin: -15px 0 0 -15px;
+    border-radius: 50%; background: #ff3b30;
+    box-shadow: 0 0 0 7px rgba(255, 59, 48, .3), 0 0 22px rgba(255, 59, 48, .6);
+    display: none; z-index: 10;
+    animation: latido 1.4s ease-in-out infinite;
+  }
+  @keyframes latido {
+    0%, 100% { transform: scale(1); }
+    50% { transform: scale(1.15); }
+  }
+</style>
+</head>
+<body>
+<div id="estado">Iniciando...</div>
+<div id="salida"></div>
+<div id="contenedor">
+  <div id="teclado"></div>
+  <div id="objetivo"></div>
+</div>
+<script>
+  const FILAS_SUGER = [0, 1];   // dos barras de sugerencias
+  const N_SUGER = 4;
+
+  const FILAS = [
+    Array(N_SUGER).fill(""),    // segunda barra de sugerencias
+    Array(N_SUGER).fill(""),    // primera barra de sugerencias (la de abajo)
+    [..."1234567890"],
+    [..."qwertyuiop"],
+    [..."asdfghjklñ"],
+    [..."zxcvbnm,."],
+    ["BorrarTodo", "Espacio", "Borrar", "Hablar", "Recal"]
+  ];
+  const ESPECIALES = ["Borrar", "BorrarTodo", "Hablar", "Recal"];
+  const ETIQUETAS = { BorrarTodo: "Borrar todo" };
+
+  let texto = "";
+  let teclas = [];
+  let filas = [];
+  let laterales = [];
+  let foco = 0;
+  let pedidoSugerencias = 0;
+
+  // Llama a la API de Python solo si el método existe, para que la interfaz
+  // siga funcionando aunque se use una versión vieja de produccion*.py.
+  function api(nombre, ...args) {
+    const a = window.pywebview && window.pywebview.api;
+    if (!a || typeof a[nombre] !== "function") return Promise.resolve(null);
+    try {
+      return Promise.resolve(a[nombre](...args)).catch(e => {
+        console.error("Error en pywebview.api." + nombre, e);
+        return null;
+      });
+    } catch (e) {
+      console.error("Error en pywebview.api." + nombre, e);
+      return Promise.resolve(null);
+    }
+  }
+
+  // El mouse también puede elegir: pasar por encima mueve el foco y un clic pulsa.
+  function conectarMouse(k) {
+    k.el.addEventListener("mouseenter", () => { foco = k.idx; pintar(); });
+    k.el.addEventListener("click", () => { foco = k.idx; pintar(); pulsarFoco(); });
+  }
+
+  // Casillero de sugerencia que quedó vacío: se saltea al navegar.
+  function esHueco(k) {
+    return !k.lateral && FILAS_SUGER.includes(k.r) && !k.label;
+  }
+
+  function construir() {
+    const cont = document.getElementById("teclado");
+    cont.innerHTML = "";
+    teclas = [];
+    filas = [];
+    laterales = [];
+    FILAS.forEach((fila, r) => {
+      const div = document.createElement("div");
+      div.className = "fila";
+      const arr = [];
+      fila.forEach(t => {
+        const el = document.createElement("div");
+        let clase = "tecla";
+        if (FILAS_SUGER.includes(r)) clase += " sugerencia";
+        else if (t === "Espacio") clase += " espacio";
+        else if (ESPECIALES.includes(t)) clase += " ancha";
+        el.className = clase;
+        const k = { idx: teclas.length, r, label: t, el };
+        teclas.push(k);
+        arr.push(k);
+        conectarMouse(k);
+        div.appendChild(el);
+      });
+      // Columna derecha con las frases recientes (una tecla por fila).
+      const elLat = document.createElement("div");
+      elLat.className = "tecla lateral";
+      const kLat = { idx: teclas.length, r, label: "", el: elLat, lateral: true };
+      teclas.push(kLat);
+      arr.push(kLat);
+      laterales.push(kLat);
+      conectarMouse(kLat);
+      div.appendChild(elLat);
+      filas.push(arr);
+      cont.appendChild(div);
+    });
+    const a = teclas.find(k => k.label === "a");
+    foco = a ? a.idx : 0;
+    pintar();
+    actualizarSalida();
+    actualizarFrases();
+  }
+
+  function pintar() {
+    teclas.forEach((k, i) => {
+      if (k.lateral) {
+        k.el.textContent = k.label || "–";
+        k.el.classList.toggle("vacia", !k.label);
+      } else if (FILAS_SUGER.includes(k.r)) {
+        k.el.textContent = k.label || "–";
+        k.el.classList.toggle("vacia", !k.label);
+      } else {
+        k.el.textContent = ETIQUETAS[k.label] || k.label;
+      }
+      k.el.classList.toggle("foco", i === foco);
+    });
+  }
+
+  function actualizarSalida() {
+    const s = document.getElementById("salida");
+    s.textContent = texto + "|";
+    s.scrollTop = s.scrollHeight;
+  }
+
+  function centroX(k) {
+    const r = k.el.getBoundingClientRect();
+    return r.left + r.width / 2;
+  }
+
+  function moverFoco(dx, dy) {
+    let cur = teclas[foco];
+    if (dx !== 0) {
+      const fila = filas[cur.r];
+      const i = fila.indexOf(cur);
+      let ni = i + dx;
+      while (ni >= 0 && ni < fila.length && esHueco(fila[ni])) ni += dx;
+      if (ni >= 0 && ni < fila.length) foco = fila[ni].idx;
+    } else if (dy !== 0) {
+      const nr = Math.min(Math.max(cur.r + dy, 0), filas.length - 1);
+      if (nr !== cur.r) {
+        // La columna lateral se entra con izquierda/derecha, no de arriba/abajo.
+        let candidatos = filas[nr].filter(k => !!k.lateral === !!cur.lateral);
+        if (!cur.lateral) {
+          // No aterrizar en casilleros de sugerencia vacíos.
+          const llenos = candidatos.filter(k => !esHueco(k));
+          if (llenos.length) candidatos = llenos;
+        }
+        if (!candidatos.length) candidatos = filas[nr];  // borde superior de la columna
+        const cx = centroX(cur);
+        let mejor = null, dmin = Infinity;
+        for (const k of candidatos) {
+          const d = Math.abs(centroX(k) - cx);
+          if (d < dmin) { dmin = d; mejor = k; }
+        }
+        if (mejor) foco = mejor.idx;
+      }
+    }
+    pintar();
+  }
+
+  function pulsarFoco() {
+    const k = teclas[foco];
+    k.el.classList.add("pulsada");
+    setTimeout(() => k.el.classList.remove("pulsada"), 300);
+
+    if (k.lateral) {
+      if (!k.label) return;  // casillero vacío
+      const sep = (texto && !/[\s\n]$/.test(texto)) ? " " : "";
+      texto += sep + k.label;
+      actualizarSalida();
+      return;
+    }
+
+    if (!k.label && FILAS_SUGER.includes(k.r)) return; // casillero vacío
+
+    if (FILAS_SUGER.includes(k.r)) {
+      api("completar_palabra", texto, k.label).then(nuevo => {
+        if (typeof nuevo !== "string") return;
+        texto = nuevo;
+        if (!/\s$/.test(texto)) texto += " ";  // espacio para seguir con la próxima palabra
+        actualizarSalida();
+        actualizarSugerencias();
+      });
+      return;
+    }
+
+    if (k.label === "Recal") { api("recalibrar"); return; }
+    if (k.label === "Hablar") {
+      // Hablar: registra la línea, la dice y limpia la salida para la próxima.
+      const linea = texto.split("\n").pop().trim();
+      texto = "";
+      actualizarSalida();
+      actualizarSugerencias();
+      if (linea) {
+        api("registrar_frase", linea).then(actualizarFrases);
+        api("hablar", linea);
+      }
+      return;
+    }
+    if (k.label === "Borrar") { texto = texto.slice(0, -1); actualizarSalida(); actualizarSugerencias(); return; }
+    if (k.label === "BorrarTodo") { texto = ""; actualizarSalida(); actualizarSugerencias(); return; }
+    if (k.label === "Espacio") {
+      texto += " ";
+      actualizarSalida();
+      actualizarSugerencias();
+      return;
+    }
+
+    texto += k.label;
+    actualizarSalida();
+    actualizarSugerencias();
+  }
+
+  function pintarRecientes(lista) {
+    lista = lista || [];
+    laterales.forEach((k, i) => { k.label = lista[i] || ""; });
+    pintar();
+  }
+
+  function actualizarFrases() {
+    api("frases_recientes").then(pintarRecientes);
+  }
+
+  function actualizarSugerencias() {
+    const pedido = ++pedidoSugerencias;
+    const total = N_SUGER * FILAS_SUGER.length;
+    api("obtener_sugerencias", texto, total).then(lista => {
+      if (pedido !== pedidoSugerencias) return;  // respuesta vieja: ya hay otra consulta
+      lista = lista || [];
+      // Las mejores van en la barra de abajo, la más cercana al teclado.
+      [...FILAS_SUGER].reverse().forEach((r, j) => {
+        const caja = filas[r].filter(k => !k.lateral);
+        caja.forEach((k, i) => { k.label = lista[j * N_SUGER + i] || ""; });
+      });
+      // Si el foco quedó en un casillero que se vació, pasarlo a uno con sugerencia.
+      const actual = teclas[foco];
+      if (esHueco(actual)) {
+        const enFila = filas[actual.r].find(k => !k.lateral && k.label);
+        const alguno = enFila || teclas.find(k => !k.lateral && FILAS_SUGER.includes(k.r) && k.label);
+        if (alguno) foco = alguno.idx;
+      }
+      pintar();
+    });
+  }
+
+  function estado(t) {
+    document.getElementById("estado").textContent = t;
+  }
+
+  function objetivo(on) {
+    document.getElementById("objetivo").style.display = on ? "block" : "none";
+  }
+
+  window.addEventListener("pywebviewready", construir);
+</script>
+</body>
+</html>
